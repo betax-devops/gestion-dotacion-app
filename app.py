@@ -97,6 +97,8 @@ df_catalogo = cargar_excel_desde_drive(BASECCP, sheet_name= "catalogo")
 df_stock = cargar_excel_desde_drive(BASECCP, sheet_name= "stock")
 df_historico = cargar_excel_desde_drive(BASECCP, sheet_name= "historico")
 
+if "df_historico" not in st.session_state and df_historico is not None:
+    st.session_state.df_historico = df_historico.copy()
 
 # --- PESTAÑAS DE NAVEGACIÓN ---
 tab_dotacion, tab_celulares, tab_flota, tab_hhepps = st.tabs(["👷🏻‍♂️ Dotacion", "📱 Celulares", "🚗 Flota", "🧰Herramientas y ⛑️EPPs"])
@@ -286,7 +288,7 @@ with tab_flota:
 # --- HERRAMIENTAS y EPPs---
 with tab_hhepps:
     # Subsecciones
-    tab_catalogo, tab_stock, tab_historico = st.tabs(["👷🏻‍♂️ Catalogos", "📱 Stock", "🚗 Historico"])
+    tab_catalogo, tab_stock, tab_historico = st.tabs(["👷🏻‍♂️ Catalogos", "🧰 Stock", "⛑️ Historico"])
 
     with tab_catalogo:
         if df_catalogo is not None:
@@ -305,10 +307,115 @@ with tab_hhepps:
 
 
     with tab_historico:
-            if df_historico is not None:
-                st.subheader("📱 Registro Historico de Entregas")
-                st.write(f"Total de registros de Entregas: **{len(df_historico)}**")
+        st.subheader("📜 Registro Histórico de Entregas")
 
-                st.dataframe(df_historico, use_container_width=True)
+        hist_df = st.session_state.get("df_historico", df_historico)
+
+        if hist_df is not None:
+            # --- FORMULARIO DE ASIGNACIÓN ---
+            with st.expander("➕ Asignar Herramienta o EPP a Técnico", expanded=True):
+                # Preparar opciones de técnicos
+                opciones_tec = []
+                mapa_legajo = {}
+                if df_dotacion is not None and "Legajo" in df_dotacion.columns:
+                    col_nombre = next(
+                        (c for c in ["Apellido y Nombre", "Nombre", "Técnico"] if c in df_dotacion.columns),
+                        None,
+                    )
+                    for _, row in df_dotacion.dropna(subset=["Legajo"]).iterrows():
+                        leg = str(row["Legajo"]).strip()
+                        nom = str(row[col_nombre]).strip() if col_nombre and pd.notna(row[col_nombre]) else ""
+                        label = f"{leg} - {nom}" if nom else leg
+                        opciones_tec.append(label)
+                        mapa_legajo[label] = leg
+                    opciones_tec = sorted(set(opciones_tec))
+
+                # Preparar opciones de catálogo
+                opciones_item = []
+                mapa_item = {}
+                if df_catalogo is not None and not df_catalogo.empty:
+                    col_id_item = next(
+                        (c for c in ["id_item", "ID_Item", "ID", "Codigo", "Código"] if c in df_catalogo.columns),
+                        df_catalogo.columns[0],
+                    )
+                    col_desc_item = next(
+                        (c for c in ["nombre", "Nombre", "Nombre_Item", "Descripcion", "Descripción", "Herramienta"] if c in df_catalogo.columns),
+                        None,
+                    )
+                    for _, row in df_catalogo.dropna(subset=[col_id_item]).iterrows():
+                        item_id = str(row[col_id_item]).strip()
+                        desc = str(row[col_desc_item]).strip() if col_desc_item and pd.notna(row[col_desc_item]) else ""
+                        label = f"{item_id} - {desc}" if desc else item_id
+                        opciones_item.append(label)
+                        mapa_item[label] = item_id
+                    opciones_item = sorted(set(opciones_item))
+
+                with st.form("form_asignar_hhepp", clear_on_submit=True):
+                    c1, c2, c3 = st.columns(3)
+                    with c1:
+                        tec_sel = st.selectbox("Técnico (Legajo)", opciones_tec) if opciones_tec else st.text_input("ID / Legajo Técnico")
+                        fecha_entrega = st.date_input("Fecha de entrega", value=date.today())
+                    with c2:
+                        item_sel = st.selectbox("Herramienta / EPP", opciones_item) if opciones_item else st.text_input("ID Item")
+                        cantidad = st.number_input("Cantidad", min_value=1, value=1, step=1)
+                    with c3:
+                        estado = st.selectbox("Estado", ["Nuevo", "Bueno", "Regular", "Recambio", "Baja"])
+                        motivo = st.selectbox("Motivo", ["Entrega inicial", "Renovación", "Rotura", "Pérdida", "Ajuste"])
+
+                    observacion = st.text_input("Observación (opcional)")
+                    btn_asignar = st.form_submit_button("💾 Registrar asignación")
+
+                    if btn_asignar:
+                        legajo_final = mapa_legajo[tec_sel] if opciones_tec and tec_sel in mapa_legajo else str(tec_sel).strip()
+                        item_final = mapa_item[item_sel] if opciones_item and item_sel in mapa_item else str(item_sel).strip()
+
+                        if not legajo_final or not item_final:
+                            st.error("Debes seleccionar un técnico y una herramienta/EPP.")
+                        else:
+                            # Respetar nombres de columnas existentes si ya tiene datos
+                            col_tec_hist = "id_tecnico" if "id_tecnico" in hist_df.columns else ("Legajo" if "Legajo" in hist_df.columns else "id_tecnico")
+                            col_item_hist = "id_item" if "id_item" in hist_df.columns else ("ID_Item" if "ID_Item" in hist_df.columns else "id_item")
+                            col_fecha_hist = "fecha_entrega" if "fecha_entrega" in hist_df.columns else ("Fecha_Entrega" if "Fecha_Entrega" in hist_df.columns else "fecha_entrega")
+
+                            nueva_asignacion = {
+                                col_tec_hist: legajo_final,
+                                col_item_hist: item_final,
+                                col_fecha_hist: fecha_entrega,
+                                "cantidad": cantidad,
+                                "estado": estado,
+                                "motivo": motivo,
+                                "observacion": observacion,
+                            }
+                            # Solo conservar claves que existan o añadirlas si el df está vacío
+                            if len(hist_df.columns) > 0:
+                                fila_filtrada = {k: v for k, v in nueva_asignacion.items() if k in hist_df.columns}
+                                # Si faltaba alguna clave clave, la agregamos igual
+                                for k in (col_tec_hist, col_item_hist, col_fecha_hist):
+                                    fila_filtrada[k] = nueva_asignacion[k]
+                            else:
+                                fila_filtrada = nueva_asignacion
+
+                            st.session_state.df_historico = pd.concat(
+                                [hist_df, pd.DataFrame([fila_filtrada])],
+                                ignore_index=True,
+                            )
+                            st.success(f"Asignación registrada para el legajo `{legajo_final}` ({item_final}).")
+                            st.rerun()
+
+            hist_df = st.session_state.get("df_historico", hist_df)
+
+            # --- FILTRO Y TABLA ---
+            col_tec_hist = "id_tecnico" if "id_tecnico" in hist_df.columns else ("Legajo" if "Legajo" in hist_df.columns else None)
+            filtro_tec = "Todos"
+            if col_tec_hist:
+                legajos_hist = ["Todos"] + sorted(hist_df[col_tec_hist].dropna().astype(str).str.strip().unique().tolist())
+                filtro_tec = st.selectbox("Filtrar historial por técnico:", legajos_hist)
+
+            df_hist_view = hist_df.copy()
+            if col_tec_hist and filtro_tec != "Todos":
+                df_hist_view = df_hist_view[df_hist_view[col_tec_hist].astype(str).str.strip() == filtro_tec]
+
+            st.write(f"Total de registros de Entregas: **{len(df_hist_view)}**")
+            st.dataframe(df_hist_view, use_container_width=True)
 
     
