@@ -288,7 +288,7 @@ with tab_flota:
 # --- HERRAMIENTAS y EPPs---
 with tab_hhepps:
     # Subsecciones
-    tab_catalogo, tab_stock, tab_historico = st.tabs(["👷🏻‍♂️ Catalogos", "🧰 Stock", "⛑️ Historico"])
+    tab_catalogo, tab_stock, tab_historico, tab_status = st.tabs(["📚 Catalogos", "📦 Stock", "📜 Historico", "🩺 Estado por Técnico"])
 
     with tab_catalogo:
         if df_catalogo is not None:
@@ -417,5 +417,148 @@ with tab_hhepps:
 
             st.write(f"Total de registros de Entregas: **{len(df_hist_view)}**")
             st.dataframe(df_hist_view, use_container_width=True)
+
+
+    with tab_status:
+        st.subheader("🩺 Estado y Última Entrega por Técnico")
+
+        hist_df = st.session_state.get("df_historico", df_historico)
+
+        if df_dotacion is None or "Legajo" not in df_dotacion.columns:
+            st.warning("No se encontró la hoja `dotacion` o la columna `Legajo`.")
+        elif hist_df is None or hist_df.empty:
+            st.info("Todavía no hay registros en `historico` para calcular estados.")
+        else:
+            # --- 1. Selector de técnico ---
+            col_nombre = next(
+                (c for c in ["Apellido y Nombre", "Nombre", "Técnico"] if c in df_dotacion.columns),
+                None,
+            )
+            opciones_tec = []
+            mapa_legajo = {}
+            for _, row in df_dotacion.dropna(subset=["Legajo"]).iterrows():
+                leg = str(row["Legajo"]).strip()
+                nom = str(row[col_nombre]).strip() if col_nombre and pd.notna(row[col_nombre]) else ""
+                label = f"{leg} - {nom}" if nom else leg
+                opciones_tec.append(label)
+                mapa_legajo[label] = leg
+
+            opciones_tec = sorted(set(opciones_tec))
+            tec_sel = st.selectbox("Seleccionar técnico:", opciones_tec, key="status_tec_sel")
+            legajo_sel = mapa_legajo[tec_sel]
+
+            # --- 2. Detectar columnas de histórico ---
+            col_tec_hist = next(
+                (c for c in ["id_tecnico", "Legajo", "legajo"] if c in hist_df.columns),
+                None,
+            )
+            col_item_hist = next(
+                (c for c in ["id_item", "ID_Item", "item", "herramienta"] if c in hist_df.columns),
+                None,
+            )
+            col_fecha_hist = next(
+                (c for c in ["fecha_entrega", "Fecha_Entrega", "fecha"] if c in hist_df.columns),
+                None,
+            )
+            col_estado_hist = next(
+                (c for c in ["estado", "Estado"] if c in hist_df.columns),
+                None,
+            )
+
+            if not (col_tec_hist and col_item_hist and col_fecha_hist):
+                st.error("El histórico debe tener columnas de técnico, ítem y fecha de entrega.")
+            else:
+                h = hist_df.copy()
+                h["_leg"] = h[col_tec_hist].astype(str).str.strip()
+                h["_item"] = h[col_item_hist].astype(str).str.strip()
+                h["_fecha"] = pd.to_datetime(h[col_fecha_hist], errors="coerce")
+
+                h_tec = h[h["_leg"] == legajo_sel].copy()
+
+                if h_tec.empty:
+                    st.info(f"El técnico `{tec_sel}` no tiene entregas registradas todavía.")
+                else:
+                    # Ordenar para tomar la última entrega por ítem (desempata por orden de fila/id)
+                    h_tec = h_tec.sort_values(["_fecha"], na_position="first")
+                    ultimas = h_tec.groupby("_item", as_index=False).last()
+
+                    # Cruzar con catálogo si está disponible
+                    if df_catalogo is not None and not df_catalogo.empty:
+                        col_id_cat = next(
+                            (c for c in ["id_item", "ID_Item", "ID", "Codigo", "Código"] if c in df_catalogo.columns),
+                            df_catalogo.columns[0],
+                        )
+                        cat = df_catalogo.copy()
+                        cat["_item"] = cat[col_id_cat].astype(str).str.strip()
+
+                        # Incluir ítems del catálogo sin entrega para detectar faltantes
+                        estado_df = cat.merge(ultimas, on="_item", how="left")
+                    else:
+                        estado_df = ultimas.copy()
+
+                    hoy = pd.Timestamp.today().normalize()
+                    estado_df["Días desde entrega"] = (hoy - estado_df["_fecha"]).dt.days
+
+                    # Calcular estado legible
+                    col_est_src = col_estado_hist if col_estado_hist and col_estado_hist in estado_df.columns else None
+
+                    def _estado_final(row):
+                        if pd.isna(row["_fecha"]):
+                            return "Sin entrega (Faltante)"
+                        val = str(row[col_est_src]).strip() if col_est_src and pd.notna(row[col_est_src]) else "Registrado"
+                        if val.lower() in {"baja", "perdida"}:
+                            return f"{val} (Reponer)"
+                        return val
+
+                    estado_df["Estado actual"] = estado_df.apply(_estado_final, axis=1)
+                    estado_df["Última entrega"] = estado_df["_fecha"].dt.strftime("%d/%m/%Y").fillna("-")
+
+                    # Filtros rápidos
+                    c_f1, c_f2 = st.columns(2)
+                    with c_f1:
+                        solo_faltantes = st.checkbox("Mostrar solo faltantes / a reponer", value=False)
+                    with c_f2:
+                        buscar_item = st.text_input("Filtrar por nombre o ID:", placeholder="Ej. multímetro, casco...")
+
+                    if solo_faltantes:
+                        estado_df = estado_df[
+                            estado_df["Estado actual"].str.contains("Faltante|Reponer", case=False, na=False)
+                        ]
+                    if buscar_item.strip():
+                        q = buscar_item.strip().lower()
+                        mask = estado_df["_item"].str.lower().str.contains(q, na=False)
+                        for col_desc in ["nombre", "Nombre", "Nombre_Item", "Descripcion", "Descripción", "tipo", "Tipo"]:
+                            if col_desc in estado_df.columns:
+                                mask = mask | estado_df[col_desc].astype(str).str.lower().str.contains(q, na=False)
+                        estado_df = estado_df[mask]
+
+                    # Métricas resumen
+                    m1, m2, m3 = st.columns(3)
+                    faltantes_cnt = estado_df["Estado actual"].str.contains("Faltante|Reponer", case=False, na=False).sum()
+                    m1.metric("Ítems en vista", len(estado_df))
+                    m2.metric("Con entrega registrada", int((~estado_df["_fecha"].isna()).sum()))
+                    m3.metric("Faltantes / a reponer", int(faltantes_cnt))
+
+                    # Columnas finales a mostrar
+                    cols_mostrar = ["_item"]
+                    for col_desc in ["tipo", "Tipo", "nombre", "Nombre", "Nombre_Item", "Descripcion", "Descripción"]:
+                        if col_desc in estado_df.columns and col_desc not in cols_mostrar:
+                            cols_mostrar.append(col_desc)
+                    cols_mostrar += ["Estado actual", "Última entrega", "Días desde entrega"]
+
+                    # Si hay vida útil en catálogo, sumar días restantes
+                    col_vida = next((c for c in ["vida_util_dias", "Vida_Util_Dias"] if c in estado_df.columns), None)
+                    if col_vida:
+                        vida_num = pd.to_numeric(estado_df[col_vida], errors="coerce")
+                        estado_df["Días restantes"] = vida_num - estado_df["Días desde entrega"]
+                        cols_mostrar.append("Días restantes")
+
+                    renombres = {"_item": "ID Ítem"}
+                    st.dataframe(
+                        estado_df[cols_mostrar].rename(columns=renombres),
+                        use_container_width=True,
+                        hide_index=True,
+                    )
+
 
     
