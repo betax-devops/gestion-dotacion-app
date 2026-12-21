@@ -418,6 +418,51 @@ with tab_hhepps:
             st.write(f"Total de registros de Entregas: **{len(df_hist_view)}**")
             st.dataframe(df_hist_view, use_container_width=True)
 
+            # --- ELIMINAR REGISTRO MAL CARGADO ---
+            if not df_hist_view.empty:
+                with st.expander("🗑️ Eliminar registro del historial", expanded=False):
+                    col_item_hist = next(
+                        (c for c in ["id_item", "ID_Item", "item", "herramienta"] if c in hist_df.columns),
+                        None,
+                    )
+                    col_fecha_hist = next(
+                        (c for c in ["fecha_entrega", "Fecha_Entrega", "fecha"] if c in hist_df.columns),
+                        None,
+                    )
+
+                    opciones_borrar = {}
+                    for idx, row in df_hist_view.iterrows():
+                        tec_val = row[col_tec_hist] if col_tec_hist else "-"
+                        item_val = row[col_item_hist] if col_item_hist else "-"
+                        fecha_val = row[col_fecha_hist] if col_fecha_hist else "-"
+                        if pd.notna(fecha_val):
+                            try:
+                                fecha_val = pd.to_datetime(fecha_val).strftime("%d/%m/%Y")
+                            except Exception:
+                                pass
+                        label = f"Fila #{idx} | Legajo: {tec_val} | Ítem: {item_val} | Fecha: {fecha_val}"
+                        opciones_borrar[label] = idx
+
+                    reg_sel = st.selectbox(
+                        "Selecciona el registro a eliminar:",
+                        options=list(opciones_borrar.keys()),
+                        key="hist_borrar_sel",
+                    )
+                    confirmar_borrar = st.checkbox(
+                        "Confirmo que quiero eliminar este movimiento",
+                        key="hist_borrar_confirm",
+                    )
+
+                    if st.button("❌ Eliminar registro", disabled=not confirmar_borrar):
+                        idx_real = opciones_borrar[reg_sel]
+                        st.session_state.df_historico = (
+                            st.session_state.df_historico.drop(index=idx_real)
+                            .reset_index(drop=True)
+                        )
+                        st.success("Registro eliminado del historial en sesión.")
+                        st.rerun()
+
+
 
     with tab_status:
         st.subheader("🩺 Estado y Última Entrega por Técnico")
