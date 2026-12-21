@@ -99,7 +99,7 @@ def _limpiar_df_para_excel(df: pd.DataFrame) -> pd.DataFrame:
 def guardar_baseccp_en_drive(
     nombre_archivo: str,
     hojas: dict[str, pd.DataFrame],
-    crear_backup: bool = True,
+    crear_backup: bool = False,
 ) -> tuple[bool, str]:
     try:
         service = _obtener_servicio_drive(SCOPES_WRITE)
@@ -114,6 +114,7 @@ def guardar_baseccp_en_drive(
             service.files().copy(
                 fileId=file_id,
                 body={"name": backup_name},
+                supportsAllDrives=True,
             ).execute()
 
         buffer = io.BytesIO()
@@ -130,12 +131,17 @@ def guardar_baseccp_en_drive(
             mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             resumable=True,
         )
-        service.files().update(fileId=file_id, media_body=media).execute()
+        service.files().update(
+            fileId=file_id,
+            media_body=media,
+            supportsAllDrives=True,
+        ).execute()
 
         cargar_excel_desde_drive.clear()
         return True, "Cambios guardados en Google Drive."
     except Exception as e:
         return False, f"Error al guardar en Drive: {e}"
+
 
 
 # --- HELPERS DE COLUMNAS ---
