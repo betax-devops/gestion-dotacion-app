@@ -62,7 +62,16 @@ def _obtener_servicio_drive(scopes):
 
 def _obtener_file_id_drive(service, nombre_archivo: str):
     query = f"name = '{nombre_archivo}' and trashed = false"
-    results = service.files().list(q=query, fields="files(id, name)").execute()
+    results = (
+        service.files()
+        .list(
+            q=query,
+            fields="files(id, name)",
+            supportsAllDrives=True,
+            includeItemsFromAllDrives=True,
+        )
+        .execute()
+    )
     items = results.get("files", [])
     return items[0]["id"] if items else None
 
@@ -94,6 +103,34 @@ def _limpiar_df_para_excel(df: pd.DataFrame) -> pd.DataFrame:
     if cols_aux:
         df_limpio = df_limpio.drop(columns=cols_aux)
     return df_limpio
+
+
+def normalizar_df_para_streamlit(df: pd.DataFrame) -> pd.DataFrame:
+    """Evita ArrowInvalid / ArrowTypeError por tipos mezclados en columnas."""
+    if df is None or df.empty:
+        return df
+
+    out = df.copy()
+
+    # 1. Normalizar columnas de fecha a datetime64 uniforme
+    for col in out.columns:
+        col_low = str(col).strip().lower()
+        if "fecha" in col_low:
+            out[col] = pd.to_datetime(out[col], errors="coerce")
+
+    # 2. Normalizar IDs / legajos como texto limpio
+    for col in ["id_tecnico", "Legajo", "legajo", "id_item", "ID_Item", "item"]:
+        if col in out.columns:
+            out[col] = out[col].where(out[col].notna(), "")
+            out[col] = out[col].astype(str).str.strip()
+
+    # 3. Cualquier columna object restante con tipos heterogéneos -> str
+    for col in out.select_dtypes(include=["object"]).columns:
+        tipos = {type(x) for x in out[col] if pd.notna(x)}
+        if len(tipos) > 1:
+            out[col] = out[col].where(out[col].notna(), "").astype(str)
+
+    return out
 
 
 def guardar_baseccp_en_drive(
@@ -141,7 +178,6 @@ def guardar_baseccp_en_drive(
         return True, "Cambios guardados en Google Drive."
     except Exception as e:
         return False, f"Error al guardar en Drive: {e}"
-
 
 
 # --- HELPERS DE COLUMNAS ---
@@ -411,7 +447,9 @@ with tab_hhepps:
     col_btn, col_chk, col_recarga = st.columns([2, 3, 2])
     with col_chk:
         hacer_backup = st.checkbox(
-            "Crear respaldo antes de guardar", value=True, key="chk_backup_drive"
+            "Crear respaldo antes de guardar",
+            value=False,
+            key="chk_backup_drive",
         )
     with col_btn:
         if st.button("☁️ Guardar cambios en Drive", type="primary"):
@@ -446,13 +484,21 @@ with tab_hhepps:
         if df_catalogo is not None:
             st.subheader("📚 Catálogo de Herramientas y EPPs")
             st.write(f"Total de registros: **{len(df_catalogo)}**")
-            st.dataframe(df_catalogo, use_container_width=True, hide_index=True)
+            st.dataframe(
+                normalizar_df_para_streamlit(df_catalogo),
+                use_container_width=True,
+                hide_index=True,
+            )
 
     with tab_stock:
         if df_stock is not None:
             st.subheader("📦 Stock en Depósito")
             st.write(f"Total de registros: **{len(df_stock)}**")
-            st.dataframe(df_stock, use_container_width=True, hide_index=True)
+            st.dataframe(
+                normalizar_df_para_streamlit(df_stock),
+                use_container_width=True,
+                hide_index=True,
+            )
 
     with tab_historico:
         st.subheader("📜 Registro Histórico de Entregas")
@@ -584,9 +630,9 @@ with tab_hhepps:
                             )
 
                             nueva_fila = {
-                                col_tec_h: legajo_final,
-                                col_item_h: item_final,
-                                col_fecha_h: fecha_entrega,
+                                col_tec_h: str(legajo_final).strip(),
+                                col_item_h: str(item_final).strip(),
+                                col_fecha_h: pd.Timestamp(fecha_entrega),
                                 "cantidad": cantidad,
                                 "estado": estado,
                                 "motivo": motivo,
@@ -648,7 +694,20 @@ with tab_hhepps:
                 ]
 
             st.write(f"Total de registros de Entregas: **{len(df_hist_view)}**")
-            st.dataframe(df_hist_view, use_container_width=True)
+            df_hist_show = normalizar_df_para_streamlit(df_hist_view)
+            st.dataframe(
+                df_hist_show,
+                column_config=(
+                    {
+                        col_fecha_h: st.column_config.DateColumn(
+                            "Fecha Entrega", format="DD/MM/YYYY"
+                        )
+                    }
+                    if col_fecha_h and col_fecha_h in df_hist_show.columns
+                    else None
+                ),
+                use_container_width=True,
+            )
 
             # Borrado seguro de UN ÚNICO registro
             if not df_hist_view.empty:
@@ -687,7 +746,7 @@ with tab_hhepps:
                         "Vista previa (solo se eliminará esta fila al guardar):"
                     )
                     st.dataframe(
-                        hist_df.loc[[idx_real]],
+                        normalizar_df_para_streamlit(hist_df.loc[[idx_real]]),
                         use_container_width=True,
                         hide_index=True,
                     )
@@ -900,7 +959,11 @@ with tab_hhepps:
                     cols_mostrar.append("Días restantes")
 
                 st.dataframe(
-                    estado_df[cols_mostrar].rename(columns={"_item": "ID Ítem"}),
+                    normalizar_df_para_streamlit(
+                        estado_df[cols_mostrar].rename(
+                            columns={"_item": "ID Ítem"}
+                        )
+                    ),
                     use_container_width=True,
                     hide_index=True,
                 )
