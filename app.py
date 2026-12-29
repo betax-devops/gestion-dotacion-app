@@ -582,7 +582,7 @@ with tab_hhepps:
                     with c3:
                         estado = st.selectbox(
                             "Estado",
-                            ["Nuevo", "Bueno", "Regular", "Recambio", "Baja"],
+                            ["Nuevo", "Provisorio", "Recambio", "Baja"],
                         )
                         motivo = st.selectbox(
                             "Motivo",
@@ -663,7 +663,7 @@ with tab_hhepps:
             st.session_state["df_historico"] = hist_df
 
             col_tec_h = _detectar_col(
-                hist_df, ["id_tecnico", "Legajo", "legajo"]
+                hist_df, ["id_tecnico", "Legajo", "legajo", "catalogo"]
             )
             col_item_h = _detectar_col(
                 hist_df, ["id_item", "ID_Item", "item", "herramienta"]
