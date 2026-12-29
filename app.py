@@ -663,7 +663,10 @@ with tab_hhepps:
             st.session_state["df_historico"] = hist_df
 
             col_tec_h = _detectar_col(
-                hist_df, ["id_tecnico", "Legajo", "legajo", "catalogo"]
+                hist_df, ["id_tecnico", "Legajo", "legajo"]
+            )
+            col_cat_h = _detectar_col(
+                hist_df, ["catalogo"]
             )
             col_item_h = _detectar_col(
                 hist_df, ["id_item", "ID_Item", "item", "herramienta"]
