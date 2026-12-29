@@ -617,10 +617,6 @@ with tab_hhepps:
                                 hist_df,
                                 ["id_tecnico", "Legajo", "legajo"],
                                 "id_tecnico",
-                            )
-                            col_cat_h = detectar_col(
-                                hist_df,
-                                [catalogo]
                             )                            
                             col_item_h = _detectar_col(
                                 hist_df,
@@ -635,7 +631,6 @@ with tab_hhepps:
 
                             nueva_fila = {
                                 col_tec_h: str(legajo_final).strip(),
-                                col_cat_h: str(catalogo_final).strip(),
                                 col_item_h: str(item_final).strip(),
                                 col_fecha_h: pd.Timestamp(fecha_entrega),
                                 "cantidad": cantidad,
@@ -669,9 +664,6 @@ with tab_hhepps:
 
             col_tec_h = _detectar_col(
                 hist_df, ["id_tecnico", "Legajo", "legajo"]
-            )
-            col_cat_h = _detectar_col(
-                hist_df, ["catalogo"]
             )
             col_item_h = _detectar_col(
                 hist_df, ["id_item", "ID_Item", "item", "herramienta"]
